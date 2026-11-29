@@ -311,7 +311,12 @@ namespace ParryMod
             "sly|BSlash S3", "sly|BSlash End",
             "sly|BSlash Antic 2", "sly|BSlash Dash 2", "sly|BSlash S1 2", "sly|BSlash S2 2", "sly|BSlash S3 2",
             // Sly odaklı yer saldırısı (dash'siz)
-            "sly|GSlash Charged", "sly|GSlash 1", "sly|GSlash 2", "sly|GSlash 3", "sly|GSlash 4"
+            "sly|GSlash Charged", "sly|GSlash 1", "sly|GSlash 2", "sly|GSlash 3", "sly|GSlash 4",
+            // False Knight / Failed Champion: üstüne zıplayıp gürzüyle vurduğu saldırı (gövde ve gürz): çok
+            "false knight|JA Check Hero Pos", "false knight|JA Right", "false knight|JA Left", "false knight|JA Antic",
+            "false knight|JA Jump", "false knight|JA Rise", "false knight|JA Fall", "false knight|JA Hit", "false knight|JA Slam",
+            "false knight|JA Recoil", "false knight|JA Recoil 2", "false knight|JA End",
+            "false knight|JA Antic 2", "false knight|JA Jump 2", "false knight|JA Rise 2", "false knight|JA Fall 2", "false knight|JA Hit 2"
         };
 
         // Çok uzun savrulma kuralları. Şu an boş: Grimm pençesi artık normal savrulma + saldırı iptali kullanıyor.
@@ -594,7 +599,7 @@ namespace ParryMod
         private static readonly string[] Unparryable =
         {
             // (eski "infect" kuralı kaldırıldı: enfeksiyon saldırıları ve enfekte düşmanlar artık parry'lenebilir)
-            "giant buzzer",     // Vengefly King: hiçbir saldırısı parry'lenmez
+            // (Vengefly King 1.0.1.0'dan beri parry'lenebilir)
             // Grimm (iki versiyon), EnemyScout kaydından:
             "up ball",          // yukarı pençe sonundaki alev topu patlaması
             "flameball",        // balon saldırısının alev topları
@@ -665,7 +670,7 @@ namespace ParryMod
 
         public ParryMod() : base("Parry") { }
 
-        public override string GetVersion() => "1.0.0.0";
+        public override string GetVersion() => "1.0.1.0";
 
         // ---------- Önceden yüklenen nesneler (başka sahnelerden) ----------
         // Pure Vessel'in 2. diken dalgası için üçüncü sondaki void tendril'ler (Dream_Final_Boss sahnesi).
@@ -1906,6 +1911,18 @@ namespace ParryMod
                     GameManager.instance.StartCoroutine(GruzChargeCancel(parriedHm.gameObject));
                     _bossGraceRoot = parriedHm.gameObject; _bossGraceUntil = Time.time + BossGraceTime;
                 }
+                else if (parriedIsBoss && MatchRule(VengeflySwoopRules, bossName, bossState))
+                {
+                    // Vengefly King dalışı: havadaysan pogo gibi sıçrarsın; yerdeysen max (büyük parry) savrulursun
+                    // ve o yönünü değiştirip (arkasını dönüp) yükselerek geri çekilir.
+                    if (self.cState.onGround)
+                    {
+                        GameManager.instance.StartCoroutine(FarKnockbackRoutine(self, pushRight, KnockDistMax, ClawKnockbackSpeed));
+                        if (!IsBigParryAttack(self, bossName, bossState)) AddParryStun(parriedHm.gameObject, BigParryStunMul - 1f);   // büyük parry: sersemleme barı 3 kat
+                        FlipX(parriedHm.gameObject);
+                    }
+                    GameManager.instance.StartCoroutine(SwoopBack(parriedHm.gameObject));
+                }
                 else if (parriedIsBoss && MatchRule(LightKnockbackRules, bossName, bossState))
                 {
                     GameManager.instance.StartCoroutine(FarKnockbackRoutine(self, pushRight, KnockDistLight, 1.0f));
@@ -1951,6 +1968,9 @@ namespace ParryMod
                 if (lowerInfo.Contains("falling barrel")) BreakBarrel(FindAncestor(go, "falling barrel") ?? go);
                 // Mantis Lord'un dönen bıçağı: geldiği yöne düz geri gider, atan mantis hemen sonraki saldırısına geçer.
                 if (go != null && go.name.StartsWith("Shot Mantis Lord")) MantisShotReturn(go);
+                // Markoth'un ve Gorb'un attığı dikenler: geldikleri yoldan geri döner, bossa değerse 30 hasar.
+                GameObject ghostShot = go != null ? GhostShotRoot(go) : null;
+                if (ghostShot != null) GhostShotReturn(ghostShot);
                 // Traitor Lord: iki yana gönderdiği uzun dalga parry'lenince ona geri gider (değerse 60 hasar), büyük parry.
                 GameObject tallSlash = FindAncestor(go, "mega_mantis_tall_slash");
                 if (tallSlash != null)
@@ -2123,7 +2143,9 @@ namespace ParryMod
 
         // Bossun ana durum makinesi. Adı bossa göre değişiyor: Pure Vessel/Grimm/Sly "Control",
         // Oro ve Mato "nailmaster", Sheo "nailmaster_sheo".
-        private static readonly string[] MainFsmNames = { "Control", "nailmaster", "nailmaster_sheo", "Black Knight", "Mage Lord", "Mage Lord 2", "Mage Knight", "Big Fly Control", "Mossy Control", "Mantis Lord", "IK Control", "Mimic Spider", "Hornet Nosk", "Mantis", "Beam Miner" };
+        private static readonly string[] MainFsmNames = { "Control", "nailmaster", "nailmaster_sheo", "Black Knight", "Mage Lord", "Mage Lord 2", "Mage Knight", "Big Fly Control", "Mossy Control", "Mantis Lord", "IK Control", "Mimic Spider", "Hornet Nosk", "Mantis", "Beam Miner",
+            "FalseyControl",   // False Knight / Failed Champion (1.0.0.0'da eksikti: onlara yazılan kurallar hiç çalışmıyordu)
+            "Big Buzzer" };    // Vengefly King
 
         private static PlayMakerFSM MainFsm(GameObject body)
         {
@@ -3618,12 +3640,30 @@ namespace ParryMod
             }
             float bandH = (maxY - minY) / n;
             int last = -1; for (int i = 0; i < n; i++) if (hi[i] >= lo[i]) last = i;
+            // Compute lower-trunk reference width & center (15%..45% height) to trim the decorative flared base skirt.
+            float trunkHalfSum = 0f, trunkCenterSum = 0f; int trunkCnt = 0;
+            int tStart = Mathf.Max(0, (int)(n * 0.15f)), tEnd = Mathf.Min(n, (int)(n * 0.45f));
+            for (int i = tStart; i < tEnd; i++)
+            {
+                if (hi[i] < lo[i]) continue;
+                trunkHalfSum += Mathf.Max((hi[i] - lo[i]) / 2f * TendrilHitboxShrink, 0.03f);
+                trunkCenterSum += (lo[i] + hi[i]) / 2f;
+                trunkCnt++;
+            }
+            float trunkHalf = trunkCnt > 0 ? trunkHalfSum / trunkCnt : float.MaxValue;
+            float trunkCenter = trunkCnt > 0 ? trunkCenterSum / trunkCnt : 0f;
+            int skirtCutoff = (int)(n * 0.12f);
             var left = new System.Collections.Generic.List<Vector2>();
             var right = new System.Collections.Generic.List<Vector2>();
             for (int i = 0; i < n; i++)
             {
                 if (hi[i] < lo[i]) continue;
                 float c = (lo[i] + hi[i]) / 2f, half = Mathf.Max((hi[i] - lo[i]) / 2f * TendrilHitboxShrink, 0.03f);
+                if (trunkCnt > 0 && i < skirtCutoff)
+                {
+                    if (half > trunkHalf * 1.05f) half = trunkHalf * 1.05f;
+                    c = Mathf.Lerp(trunkCenter, c, 0.35f);
+                }
                 float yA = minY + bandH * i, yB = yA + bandH;
                 if (i == last) yB -= bandH * 0.5f;   // uç biraz kısa
                 left.Add(new Vector2(c - half, yA)); left.Add(new Vector2(c - half, yB));
@@ -3663,31 +3703,115 @@ namespace ParryMod
 
         private int _tendrilsAlive;
         private bool _markersWatch;
-        private const float MarkerBubbleRate = 50f;   // uyarı yerinde saniyede çıkan kara baloncuk
-        private const float MarkerWidth = 2.0f;       // uyarı sütununun en fazla genişliği (birim); asıl genişlik tendril'in hasar alanı
-        private const float MarkerMinWidth = 0.5f;    // uyarı sütununun en az genişliği
+        private const float MarkerBubbleRate = 40f;   // uyarı yerinde saniyede çıkan kara baloncuk
+        private const float MarkerWidth = 1.35f;      // max marker width (world units), matching standing-height hitbox to keep safe gaps clear
+        private const float MarkerMinWidth = 0.45f;   // uyarı sütununun en az genişliği
 
         private const float PlumeHitboxWidth = 0.55f;    // ilk 0.3 sn'deki diken hitbox'ının genişliği (1 = dikenin kendisi)
         private struct TendrilPick { public int kind; public float flip; }
         private readonly System.Collections.Generic.Dictionary<GameObject, TendrilPick> _tendrilPicks =
             new System.Collections.Generic.Dictionary<GameObject, TendrilPick>();
+        private float _waveLeanDir = 1f;                 // unified lean direction per wave so adjacent tendrils never lean toward each other and pinch gaps
+        private readonly System.Collections.Generic.Dictionary<int, float> _tendrilLeanCache =
+            new System.Collections.Generic.Dictionary<int, float>();
+        private readonly System.Collections.Generic.Dictionary<int, float> _tendrilBaseCenterCache =
+            new System.Collections.Generic.Dictionary<int, float>();
+        private readonly System.Collections.Generic.Dictionary<int, float> _tendrilDriftCache =
+            new System.Collections.Generic.Dictionary<int, float>();
+        private System.Collections.Generic.List<int> _uprightTendrilKinds;
+
+        // Compute standing-height horizontal center offset (baseCenter) and max lateral drift (maxDrift) per tendril prefab.
+        private void EnsureTendrilMetrics(int kind)
+        {
+            if (_tendrilBaseCenterCache.ContainsKey(kind)) return;
+            float baseSum = 0f; int baseCnt = 0;
+            float leanSum = 0f; int leanCnt = 0;
+            float maxDrift = 0f;
+            try
+            {
+                if (kind >= 0 && kind < _tendrilPrefabs.Count)
+                {
+                    tk2dSpriteAnimator an = _tendrilPrefabs[kind].GetComponent<tk2dSpriteAnimator>();
+                    string upClip = "Tendril" + (kind + 1) + " Up";
+                    tk2dSpriteAnimationClip clip = an != null && an.Library != null ? an.Library.GetClipByName(upClip) : null;
+                    if (clip != null && clip.frames != null && clip.frames.Length > 0)
+                    {
+                        var lastFr = clip.frames[clip.frames.Length - 1];
+                        if (lastFr != null && _tendrilShapes.TryGetValue(ShapeKey(lastFr.spriteCollection, lastFr.spriteId), out Vector2[] pts) && pts != null && pts.Length > 0)
+                        {
+                            float mnY = float.MaxValue, mxY = float.MinValue;
+                            foreach (Vector2 q in pts) { if (q.y < mnY) mnY = q.y; if (q.y > mxY) mxY = q.y; }
+                            float h = Mathf.Max(0.01f, mxY - mnY);
+                            float b0 = mnY + h * 0.08f, b1 = mnY + h * 0.35f;
+                            foreach (Vector2 q in pts)
+                            {
+                                if (q.y >= b0 && q.y <= b1) { baseSum += q.x; baseCnt++; }
+                                leanSum += q.x; leanCnt++;
+                            }
+                            float bc = baseCnt > 0 ? baseSum / baseCnt : (leanCnt > 0 ? leanSum / leanCnt : 0f);
+                            float d1 = mnY + h * 0.75f;
+                            foreach (Vector2 q in pts)
+                                if (q.y >= b0 && q.y <= d1) maxDrift = Mathf.Max(maxDrift, Mathf.Abs(q.x - bc));
+                            _tendrilBaseCenterCache[kind] = bc;
+                            _tendrilDriftCache[kind] = maxDrift;
+                            _tendrilLeanCache[kind] = (leanCnt > 0 && Mathf.Abs(leanSum / leanCnt - bc) > 0.02f) ? ((leanSum / leanCnt - bc) >= 0f ? 1f : -1f) : 1f;
+                            return;
+                        }
+                    }
+                }
+            }
+            catch (System.Exception) { }
+            _tendrilBaseCenterCache[kind] = 0f;
+            _tendrilDriftCache[kind] = 0f;
+            _tendrilLeanCache[kind] = 1f;
+        }
+
+        private System.Collections.Generic.List<int> UprightTendrilKinds()
+        {
+            if (_uprightTendrilKinds != null && _uprightTendrilKinds.Count > 0) return _uprightTendrilKinds;
+            var all = new System.Collections.Generic.List<System.Collections.Generic.KeyValuePair<int, float>>();
+            for (int i = 0; i < _tendrilPrefabs.Count; i++)
+            {
+                EnsureTendrilMetrics(i);
+                all.Add(new System.Collections.Generic.KeyValuePair<int, float>(i, _tendrilDriftCache[i]));
+            }
+            all.Sort((a, b) => a.Value.CompareTo(b.Value));
+            _uprightTendrilKinds = new System.Collections.Generic.List<int>();
+            if (all.Count > 0)
+            {
+                // Filter out extreme C-curved tendril prefabs so safe corridors between beams remain reliable.
+                int keepCount = Mathf.Max(1, Mathf.Min(all.Count, all.Count >= 4 ? all.Count - 1 : all.Count));
+                float minDrift = Mathf.Max(0.15f, all[0].Value);
+                for (int i = 0; i < all.Count; i++)
+                {
+                    if (i < 3 || (i < keepCount && all[i].Value <= minDrift * 1.45f))
+                        _uprightTendrilKinds.Add(all[i].Key);
+                }
+            }
+            return _uprightTendrilKinds;
+        }
 
         // Her 2. dalga dikeni için hangi tendril'in, hangi yöne dönük çıkacağı (uyarı ile tendril aynı olsun diye önceden seçilir).
         private TendrilPick PickFor(GameObject plume)
         {
             TendrilPick p;
             if (_tendrilPicks.TryGetValue(plume, out p)) return p;
-            p.kind = UnityEngine.Random.Range(0, Mathf.Max(1, _tendrilPrefabs.Count));
-            p.flip = UnityEngine.Random.value < 0.5f ? -1f : 1f;
+            var pool = UprightTendrilKinds();
+            p.kind = pool.Count > 0 ? pool[UnityEngine.Random.Range(0, pool.Count)] : UnityEngine.Random.Range(0, Mathf.Max(1, _tendrilPrefabs.Count));
+            EnsureTendrilMetrics(p.kind);
+            // Align flip with the current wave lean direction so adjacent tendrils stay parallel.
+            float naturalSign = _tendrilLeanCache.TryGetValue(p.kind, out float ls) ? ls : 1f;
+            p.flip = naturalSign * _waveLeanDir >= 0f ? 1f : -1f;
             _tendrilPicks[plume] = p;
             return p;
         }
 
-        // Tendril'in boyutu, konumu ve zemin hizasında hasar alanının kapladığı yatay aralık (dünya birimi).
+        // Tendril'in boyutu, konumu ve tüm animasyon boyunca erişilebilir yükseklikteki yatay hasar aralığı (dünya birimi).
         private bool TendrilPlacement(GameObject plume, TendrilPick pick, out float k, out Vector3 pos, out float spanMin, out float spanMax, out Vector3 ps, out Vector3 ts)
         {
             k = 1f; pos = plume.transform.position; spanMin = pos.x - 0.5f; spanMax = pos.x + 0.5f; ps = Vector3.zero; ts = Vector3.zero;
             if (_tendrilPrefabs.Count == 0) return false;
+            EnsureTendrilMetrics(pick.kind);
             GameObject prefab = _tendrilPrefabs[pick.kind];
             tk2dSpriteAnimator an = prefab.GetComponent<tk2dSpriteAnimator>();
             string upClip = "Tendril" + (pick.kind + 1) + " Up";
@@ -3699,24 +3823,38 @@ namespace ParryMod
             k = (ts.y > 0.01f && plumeH > 0.01f) ? plumeH / ts.y * TendrilScaleMul : TendrilScaleMul;
             float plumeBottom = plume.transform.position.y + ps.z * Mathf.Abs(plScale.y);
             Vector3 pp = plume.transform.position;
-            pos = new Vector3(pp.x, plumeBottom - ts.z * k, pp.z - 0.01f);
+            // Normalize ground-base center to cancel Abyss sprite pivot offset so every tendril aligns with its grid & beam center.
+            float baseCenter = _tendrilBaseCenterCache.TryGetValue(pick.kind, out float bc) ? bc : 0f;
+            float sx0 = pick.flip * k * TendrilWidthMul;
+            pos = new Vector3(pp.x - baseCenter * sx0, plumeBottom - ts.z * k, pp.z - 0.01f);
 
-            // Hasar şeklinin (son kare) zemin hizasındaki genişliği.
+            // Sample standing-height band (gy+0.1 .. gy+1.6) across upClip frames to match ground-level hitbox width.
             try
             {
                 tk2dSpriteAnimationClip clip = an != null && an.Library != null ? an.Library.GetClipByName(upClip) : null;
                 if (clip == null || clip.frames == null || clip.frames.Length == 0) return true;
-                var fr = clip.frames[clip.frames.Length - 1];
-                Vector2[] pts;
-                if (!_tendrilShapes.TryGetValue(ShapeKey(fr.spriteCollection, fr.spriteId), out pts) || pts == null) return true;
                 float gy; if (!GroundUnderHero(out gy)) gy = plumeBottom;
-                float y0 = (gy - 0.2f - pos.y) / k, y1 = (gy + 1.5f - pos.y) / k;
+                float y0 = (gy + 0.1f - pos.y) / k, y1 = (gy + 1.6f - pos.y) / k;
                 float mn = float.MaxValue, mx = float.MinValue;
-                foreach (Vector2 q in pts) if (q.y >= y0 && q.y <= y1) { mn = Mathf.Min(mn, q.x); mx = Mathf.Max(mx, q.x); }
-                if (mn > mx) foreach (Vector2 q in pts) { mn = Mathf.Min(mn, q.x); mx = Mathf.Max(mx, q.x); }
-                float sx = pick.flip * k * TendrilWidthMul;
-                float a = pos.x + sx * mn, b = pos.x + sx * mx;
-                spanMin = Mathf.Min(a, b); spanMax = Mathf.Max(a, b);
+                foreach (var fr in clip.frames)
+                {
+                    if (fr == null) continue;
+                    Vector2[] pts;
+                    if (!_tendrilShapes.TryGetValue(ShapeKey(fr.spriteCollection, fr.spriteId), out pts) || pts == null) continue;
+                    foreach (Vector2 q in pts) if (q.y >= y0 && q.y <= y1) { mn = Mathf.Min(mn, q.x); mx = Mathf.Max(mx, q.x); }
+                }
+                if (mn > mx)
+                {
+                    var lastFr = clip.frames[clip.frames.Length - 1];
+                    if (lastFr != null && _tendrilShapes.TryGetValue(ShapeKey(lastFr.spriteCollection, lastFr.spriteId), out Vector2[] pts) && pts != null)
+                        foreach (Vector2 q in pts) { mn = Mathf.Min(mn, q.x); mx = Mathf.Max(mx, q.x); }
+                }
+                if (mn <= mx)
+                {
+                    float sx = pick.flip * k * TendrilWidthMul;
+                    float a = pos.x + sx * mn, b = pos.x + sx * mx;
+                    spanMin = Mathf.Min(a, b); spanMax = Mathf.Max(a, b);
+                }
             }
             catch (System.Exception) { }
             return true;
@@ -3728,6 +3866,7 @@ namespace ParryMod
         {
             int gen = ++_markerGen;   // aynı anda iki izleyici çalışmasın (eskisi kendiliğinden durur)
             var done = new System.Collections.Generic.HashSet<GameObject>();
+            var markedXs = new System.Collections.Generic.List<float>();
             float timeout = Time.time + 6f;
             while (_markersWatch && gen == _markerGen && Time.time < timeout)
             {
@@ -3735,7 +3874,14 @@ namespace ParryMod
                 {
                     // Havuzdan yeni çıkan diken ilk karede eski durumunu gösterebiliyor: uyarı haline geçene kadar her karede bak.
                     if (g == null || !PlumeWaiting(g)) continue;   // sadece uyarı halindeki (henüz patlamamış) dikenler
+                    if (wave1Set != null && wave1Set.Contains(g)) continue; // Strictly isolate waves: ignore any leftover Wave 1 plumes.
                     if (!done.Add(g)) continue;
+                    // Deduplicate overlapping center plumes (X < 0.8) so only one marker spawns.
+                    float gx = g.transform.position.x;
+                    bool dup = false;
+                    foreach (float mx in markedXs) if (Mathf.Abs(gx - mx) < 0.8f) { dup = true; break; }
+                    if (dup) continue;
+                    markedXs.Add(gx);
                     GameManager.instance.StartCoroutine(BubbleMarker(g));
                 }
                 yield return null;
@@ -3777,16 +3923,24 @@ namespace ParryMod
             }
             GameObject fx = new GameObject("Parry Wave2 Marker");
             fx.transform.position = new Vector3(mx0, baseY, heroZ + 0.003f);
-            // Kara baloncuklar: aşağıdan yukarı hızla yükselip küçülerek kaybolur.
-            ParticleSystem drops = MakeParticles(fx.transform, "Marker Drops", DropTex(), mw, -0.15f, 0.3f, MarkerBubbleRate / mw,
-                new Vector2(0.4f, 0.7f), new Vector2(0.25f, 0.65f), new Color(0f, 0f, 0f, 1f), new Color(0.04f, 0.03f, 0.05f, 1f),
-                new Vector2(3.5f, 7.5f), 0.15f, 0f, 0.2f, heroLayer, heroOrder);
+            // Keep emission tight to the danger column with minimal lateral spread so safe corridors stay clear.
+            float tightW = Mathf.Max(0.32f, mw * 0.62f);
+            ParticleSystem drops = MakeParticles(fx.transform, "Marker Drops", DropTex(), tightW, -0.10f, 0.25f, 22f,
+                new Vector2(0.35f, 0.60f), new Vector2(0.18f, 0.38f), new Color(0f, 0f, 0f, 1f), new Color(0.04f, 0.03f, 0.05f, 1f),
+                new Vector2(3.8f, 7.2f), 0.02f, 0f, 0.2f, heroLayer, heroOrder);
+            // Pure Vessel pale-white vertical telegraph beam (foreground order) + crisp white rising bubbles.
+            GameObject beamGo = MakePaleBeam(fx.transform, mw, heroLayer, heroOrder + 2);
+            Color paleA = new Color(0.96f, 0.98f, 1.0f, 0.90f);
+            Color paleB = new Color(0.80f, 0.87f, 0.96f, 0.55f);
+            ParticleSystem glow = MakeParticles(fx.transform, "Marker Pale Bubbles", DropTex(), tightW, -0.05f, 0.28f, 20f,
+                new Vector2(0.30f, 0.55f), new Vector2(0.12f, 0.26f), paleA, paleB,
+                new Vector2(3.2f, 6.2f), 0.02f, 0f, 0.15f, heroLayer, heroOrder + 1);
             // Tabanda küçük koyu duman.
-            ParticleSystem smoke = MakeParticles(fx.transform, "Marker Smoke", SmokeTex(), mw * 0.8f, -0.2f, 0.2f, 10f / mw,
-                new Vector2(0.35f, 0.7f), new Vector2(0.8f, 1.6f), new Color(0.02f, 0.02f, 0.03f, 0.9f), new Color(0.08f, 0.06f, 0.1f, 0.7f),
-                new Vector2(0.6f, 1.6f), 0.1f, 30f, 1.3f, heroLayer, heroOrder);
-            drops.Play(true); smoke.Play(true);
-            drops.Emit(10); smoke.Emit(3);   // boş başlamasın, hemen belirsin
+            ParticleSystem smoke = MakeParticles(fx.transform, "Marker Smoke", SmokeTex(), tightW * 0.8f, -0.15f, 0.15f, 6f,
+                new Vector2(0.30f, 0.55f), new Vector2(0.55f, 1.0f), new Color(0.02f, 0.02f, 0.03f, 0.85f), new Color(0.08f, 0.06f, 0.1f, 0.6f),
+                new Vector2(0.6f, 1.4f), 0.03f, 30f, 1.1f, heroLayer, heroOrder);
+            drops.Play(true); glow.Play(true); smoke.Play(true);
+            drops.Emit(6); glow.Emit(7); smoke.Emit(2);   // boş başlamasın, hemen belirsin
 
             // Diken patlayana kadar (Antic bitene kadar) dikenin uyarı görüntüsünü gizli tut.
             float timeout = Time.time + 6f;
@@ -3805,11 +3959,78 @@ namespace ParryMod
                 // Kendi kendine patlarsa görünmez olmasın.
                 foreach (Renderer rd in plume.GetComponentsInChildren<Renderer>(true)) rd.enabled = true;
             }
-            // Baloncuklar dursun, havadakiler kaybolunca sil.
+            // Remove the pale telegraph beam immediately upon eruption; let bubbles fade naturally.
+            if (beamGo != null) UnityEngine.Object.Destroy(beamGo);
             if (drops != null) drops.Stop(true, ParticleSystemStopBehavior.StopEmitting);
+            if (glow != null) glow.Stop(true, ParticleSystemStopBehavior.StopEmitting);
             if (smoke != null) smoke.Stop(true, ParticleSystemStopBehavior.StopEmitting);
             yield return new WaitForSeconds(1f);
             if (fx != null) UnityEngine.Object.Destroy(fx);
+        }
+
+        private static Sprite _paleBeamSprite;
+        private static Sprite PaleBeamSprite()
+        {
+            if (_paleBeamSprite != null) return _paleBeamSprite;
+            int w = 32, h = 64;
+            Texture2D tex = new Texture2D(w, h, TextureFormat.RGBA32, false);
+            tex.wrapMode = TextureWrapMode.Clamp;
+            Color[] px = new Color[w * h];
+            for (int y = 0; y < h; y++)
+            {
+                float v = (float)y / (h - 1); // 0 = ground, 1 = top
+                float vFade = Mathf.Pow(1f - v, 1.45f) * Mathf.Clamp01(v / 0.06f + 0.35f);
+                for (int x = 0; x < w; x++)
+                {
+                    float u = (float)x / (w - 1);
+                    float edge = Mathf.Sin(u * Mathf.PI);
+                    // Tight pale beam with a crisp center core so safe gaps remain unmistakable.
+                    float body = Mathf.Pow(edge, 3.0f) * 0.38f;
+                    float core = Mathf.Pow(edge, 12.0f) * 0.62f;
+                    float a = Mathf.Clamp01((body + core) * vFade);
+                    px[y * w + x] = new Color(0.95f, 0.98f, 1.0f, a);
+                }
+            }
+            tex.SetPixels(px);
+            tex.Apply();
+            _paleBeamSprite = Sprite.Create(tex, new Rect(0, 0, w, h), new Vector2(0.5f, 0f), 32f);
+            return _paleBeamSprite;
+        }
+
+        private static GameObject MakePaleBeam(Transform parent, float width, string layer, int order)
+        {
+            GameObject go = new GameObject("Marker Pale Beam");
+            go.transform.SetParent(parent, false);
+            go.transform.localPosition = new Vector3(0f, -0.05f, -0.02f);
+            SpriteRenderer sr = go.AddComponent<SpriteRenderer>();
+            sr.sprite = PaleBeamSprite();
+            sr.color = new Color(0.95f, 0.98f, 1.0f, 0.85f);
+            sr.sortingLayerName = layer;
+            sr.sortingOrder = order;
+            // Scale beam width tightly (mw * 0.55, height ~7.0 units) to leave wide dark safe lanes.
+            go.transform.localScale = new Vector3(Mathf.Clamp(width * 0.55f, 0.30f, 0.72f), 3.5f, 1f);
+            return go;
+        }
+
+        private static System.Reflection.MethodInfo _onColliderCreateMethod;
+        private static bool _onColliderCreateResolved;
+        // Notify ModHooks.OnColliderCreate so hitbox viewers (e.g. DebugMod) auto-register dynamically created PolygonCollider2D.
+        private static void NotifyColliderCreated(GameObject go)
+        {
+            if (go == null) return;
+            try
+            {
+                if (!_onColliderCreateResolved)
+                {
+                    _onColliderCreateResolved = true;
+                    _onColliderCreateMethod = typeof(ModHooks).GetMethod(
+                        "OnColliderCreate",
+                        System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic,
+                        null, new[] { typeof(GameObject) }, null);
+                }
+                if (_onColliderCreateMethod != null) _onColliderCreateMethod.Invoke(null, new object[] { go });
+            }
+            catch (System.Exception) { }
         }
 
 
@@ -3939,17 +4160,7 @@ namespace ParryMod
             _tendrilsAlive++;
             float tStart = Time.time;
 
-            // Düz hitbox: çıkışın ilk ve inişin son anlarında tendril dümdüz yukarı bir kutu gibi vurur
-            // (tendril'in eğri, geniş açılan kısmı bu anlarda saçma yerlerden vurmasın).
-            float straightW = SpikeHitboxWidth(plume);
-            float baseX = UseTendrilShapeHitbox ? (spanMin + spanMax) / 2f : plume.transform.position.x;
-            GameObject sb = new GameObject("HK Plume Void Straight Hitbox");
-            sb.layer = hitLayer;
-            Rigidbody2D sbrb = sb.AddComponent<Rigidbody2D>(); sbrb.isKinematic = true; sbrb.gravityScale = 0f;
-            BoxCollider2D sbox = sb.AddComponent<BoxCollider2D>(); sbox.isTrigger = true; sbox.enabled = false;
-            DamageHero sbdh = sb.AddComponent<DamageHero>(); sbdh.damageDealt = TendrilDamage; sbdh.hazardType = 1;
-            LineRenderer sbl = null;
-            // Geri çekilme animasyonunun süresi.
+            // Single continuous PolygonCollider2D: removes 0.15s Box/Polygon discontinuity and disables early on retract.
             float downDur = 0.25f;
             try
             {
@@ -3957,10 +4168,12 @@ namespace ParryMod
                 if (dc != null && dc.frames != null && dc.fps > 0f) downDur = dc.frames.Length / dc.fps;
             }
             catch (System.Exception) { }
-            bool wasStraight = false;
             bool inDown = false; float downStart = 0f;
 
             if (an != null) { try { an.Play(upClip); } catch (System.Exception) { } }
+            // Apply initial frame polygon and enable collider before notifying ModHooks.OnColliderCreate.
+            lastId = UpdateTendrilHitbox(tsp, poly, line, lastId);
+            NotifyColliderCreated(hb);
 
             // Diken geri çekilmeye başlayınca (Plume 3 / End) tendril de geri çekilsin.
             PlayMakerFSM pf = plume.GetComponent<PlayMakerFSM>();
@@ -3981,32 +4194,25 @@ namespace ParryMod
                 }
                 else if (Time.time >= tEnd || (Time.time >= tMin && (an == null || !an.Playing))) break;
 
-                MutePlumeColliders(plume);
-                // Hangi hitbox: düz mü, şekilli mi?
-                float straightEnd;
-                if (inDown) straightEnd = downStart + downDur - TendrilStraightEnd;
-                else straightEnd = _plumeRetractDelay > 0f ? tStart + _plumeRetractDelay + downDur - TendrilStraightEnd : float.MaxValue;
-                bool straight = Time.time < tStart + TendrilStraightStart || Time.time >= straightEnd;
-
-                if (straight)
+                // Zero-alloc mute of original plume colliders via cached colSnap.
+                for (int ci = 0; ci < colSnap.Count; ci++)
                 {
-                    if (poly != null) poly.enabled = false;
-                    if (line != null) line.positionCount = 0;
-                    UpdateStraightBox(sb, sbox, sbl, trd, baseX, straightW);
+                    Collider2D cc = colSnap[ci].Key;
+                    if (cc != null && cc.enabled) cc.enabled = false;
+                }
+
+                // Disable hitbox during the final 35% of the retract clip to prevent lingering ghost hits.
+                if (inDown && Time.time - downStart >= downDur * 0.65f)
+                {
+                    if (poly != null && poly.enabled) poly.enabled = false;
                 }
                 else
                 {
-                    sbox.enabled = false; if (sbl != null) sbl.positionCount = 0;
-                    if (wasStraight) lastId = -1;
                     lastId = UpdateTendrilHitbox(tsp, poly, line, lastId);
                 }
-                wasStraight = straight;
                 yield return null;
             }
-            if (sb != null) UnityEngine.Object.Destroy(sb);
-            GameObject spike = null;
             if (t != null) UnityEngine.Object.Destroy(t);
-            if (spike != null) UnityEngine.Object.Destroy(spike);
             // Son tendril de yok olunca zemindeki void insin.
             _tendrilsAlive--;
             if (_tendrilsAlive <= 0) { _tendrilsAlive = 0; if (!_voidFloorHold) _voidFloorDown = true; }
@@ -4018,7 +4224,11 @@ namespace ParryMod
             {
                 string st = pf != null ? pf.ActiveStateName : "";
                 if (st == "End" || st == "Auto?" || st == "Deactivate" || st == "Recycle") break;
-                MutePlumeColliders(plume);
+                for (int ci = 0; ci < colSnap.Count; ci++)
+                {
+                    Collider2D cc = colSnap[ci].Key;
+                    if (cc != null && cc.enabled) cc.enabled = false;
+                }
                 yield return null;
             }
             foreach (var kv in dmg) if (kv.Key != null) kv.Key.damageDealt = kv.Value;
@@ -4099,6 +4309,8 @@ namespace ParryMod
 
             if (voidMode)
             {
+                // Pick a consistent lean direction for Wave 1.
+                _waveLeanDir = UnityEngine.Random.value < 0.5f ? -1f : 1f;
                 // Oyunun kendi diken çıkışı (Plume Up) hiç olmasın: 1. dalgayı da biz void tendril olarak çıkaracağız.
                 waits = ScaleWaits(m, new[] { "Burst Pause" }, 1f);
                 foreach (var kv in waits) kv.Key.Value = 30f;
@@ -4136,11 +4348,24 @@ namespace ParryMod
                 if (pv == null || m == null) { _holdBurst = false; _pvPunishRunning = false; yield break; }
                 _markersWatch = false;
                 _tendrilsAlive = 0;
+                // Deduplicate overlapping center plumes (PlumeL/PlumeR both start at center) so only one tendril spawns there.
+                // Deactivate duplicate cleanly to avoid double X-crossed center tendrils.
+                var usedX1 = new System.Collections.Generic.List<float>();
                 int n1 = 0;
                 foreach (GameObject g in anticW1)
                 {
                     PlayMakerFSM pf1 = g != null ? g.GetComponent<PlayMakerFSM>() : null;
                     if (pf1 == null) continue;
+                    float gx = g.transform.position.x;
+                    bool isDup = false;
+                    foreach (float ux in usedX1) if (Mathf.Abs(gx - ux) < 0.8f) { isDup = true; break; }
+                    if (isDup)
+                    {
+                        if (_anticWaitOrig.TryGetValue(g, out float owDup)) { SetAnticWait(g, owDup); _anticWaitOrig.Remove(g); }
+                        g.SetActive(false);
+                        continue;
+                    }
+                    usedX1.Add(gx);
                     pf1.SendEvent("PLUMES UP");
                     if (UseVoidTendrils && _tendrilPrefabs.Count > 0) { GameManager.instance.StartCoroutine(TendrilOnPlume(g, n1)); n1++; }
                 }
@@ -4249,6 +4474,8 @@ namespace ParryMod
             vPlumes.Value = plumeStart;
             vL.Value = center - step / 2f;
             vR.Value = center + step / 2f;
+            // Flip lean direction cleanly for Wave 2.
+            _waveLeanDir = -_waveLeanDir;
             m.SetState("Plume Gen");
             // 2. dalganın uyarı yerleri: diken ucu yerine yerden yükselen kara void baloncukları.
             _markersWatch = true;
@@ -4299,9 +4526,34 @@ namespace ParryMod
 
             // 2. dalgayı patlat: aynı "PLUMES UP" olayı. Pure Vessel yere saplanmış pozda kalır.
             var wave2 = new System.Collections.Generic.List<GameObject>();
-            // 2. dalga: uyarı halinde bekleyen bütün dikenler. 1. dalgada hiç patlamamış (ör. arena kenarında takılmış)
-            // dikenler de buna dahil; yoksa uyarıları yerde kalıp sonra görünmeden kendi kendine patlıyorlardı.
-            foreach (GameObject g in ActivePlumes()) if (!wave1Set.Contains(g) || PlumeWaiting(g)) wave2.Add(g);
+            var usedX2 = new System.Collections.Generic.List<float>();
+            // Strictly isolate Wave 2: only fire newly spawned waiting plumes (deduplicated by X < 0.8);
+            // cleanly deactivate any leftover waiting Wave 1 plumes instead of mixing grids.
+            foreach (GameObject g in ActivePlumes())
+            {
+                if (g == null) continue;
+                if (wave1Set.Contains(g))
+                {
+                    if (PlumeWaiting(g))
+                    {
+                        if (_anticWaitOrig.TryGetValue(g, out float owOld)) { SetAnticWait(g, owOld); _anticWaitOrig.Remove(g); }
+                        g.SetActive(false);
+                    }
+                    continue;
+                }
+                if (!PlumeWaiting(g)) continue;
+                float gx = g.transform.position.x;
+                bool isDup = false;
+                foreach (float ux in usedX2) if (Mathf.Abs(gx - ux) < 0.8f) { isDup = true; break; }
+                if (isDup)
+                {
+                    if (_anticWaitOrig.TryGetValue(g, out float owDup2)) { SetAnticWait(g, owDup2); _anticWaitOrig.Remove(g); }
+                    g.SetActive(false);
+                    continue;
+                }
+                usedX2.Add(gx);
+                wave2.Add(g);
+            }
             var st2 = new System.Collections.Generic.Dictionary<string, int>();
             foreach (GameObject g in wave2)
             {
@@ -6688,6 +6940,95 @@ namespace ParryMod
             catch (System.Exception) {  }
         }
 
+        // ---------- Vengefly King (1.0.1.0) ----------
+        // Dalışı parry'lenebilir: havadaysan pogo gibi sıçrarsın; yerdeysen max savrulursun, o da yönünü değiştirip
+        // (arkasını dönüp) yükselerek geri çekilir. ("Her şey parry'lenir" kopyasındaki gibi.)
+        private static readonly string[] VengeflySwoopRules = { "giant buzzer|Swoop L", "giant buzzer|Swoop R" };
+        private const float SwoopBackSpeed = 12f;      // dalışı kesilince geriye uçma hızı
+        private const float SwoopBackTime = 0.35f;
+
+        private IEnumerator SwoopBack(GameObject boss)
+        {
+            if (SkipCancelForStun(boss, "dalış geri çekilme")) yield break;
+            PlayMakerFSM m = MainFsm(boss);
+            Rigidbody2D rb = boss.GetComponent<Rigidbody2D>();
+            if (m == null) yield break;
+            if (HasState(m, "Swoop Rise")) m.SetState("Swoop Rise");   // oyunun kendi yükselişi, sonra normal uçuşuna döner
+            HeroController h = HeroController.instance;
+            float dir = h != null && h.transform.position.x > boss.transform.position.x ? -1f : 1f;
+            float t0 = Time.time;
+            while (boss != null && rb != null && Time.time - t0 < SwoopBackTime)
+            {
+                float k = 1f - 0.7f * (Time.time - t0) / SwoopBackTime;
+                rb.velocity = new Vector2(dir * SwoopBackSpeed * k, Mathf.Max(rb.velocity.y, 0f));
+                yield return new WaitForFixedUpdate();
+            }
+        }
+
+        private static void FlipX(GameObject o)
+        {
+            if (o == null) return;
+            Vector3 ls = o.transform.localScale;
+            o.transform.localScale = new Vector3(-ls.x, ls.y, ls.z);
+        }
+
+        // ---------- Markoth ve Gorb'un dikenleri (1.0.1.0) ----------
+        // Parry'lenince geldikleri yoldan geri döner, değdikleri bossa 30 hasar verir. ("Her şey parry'lenir" kopyasındaki gibi.)
+        private const int GhostShotDamage = 30;
+        private const float GhostShotSpeed = 22f;
+
+        private static GameObject GhostShotRoot(GameObject go)
+        {
+            // Markoth: "Shot Markoth Nail", Gorb: "Shot Slug Spear" (EnemyScout kayıtlarından).
+            GameObject m = FindAncestor(go, "shot markoth nail");
+            return m != null ? m : FindAncestor(go, "shot slug spear");
+        }
+
+        private static HealthManager GhostOwner(GameObject shot)
+        {
+            HealthManager best = null; float bd = 999f;
+            string want = shot.name.ToLowerInvariant().Contains("markoth") ? "ghost warrior markoth" : "ghost warrior slug";
+            foreach (HealthManager hm in UnityEngine.Object.FindObjectsOfType<HealthManager>())
+            {
+                if (hm == null || hm.hp <= 0 || !Canon(hm.gameObject.name).Contains(want)) continue;
+                float d = Vector2.Distance(hm.transform.position, shot.transform.position);
+                if (d < bd) { bd = d; best = hm; }
+            }
+            return best;
+        }
+
+        private void GhostShotReturn(GameObject shot)
+        {
+            if (!_returned.Add(shot)) return;
+            try
+            {
+                HealthManager owner = GhostOwner(shot);
+                Rigidbody2D rb = shot.GetComponent<Rigidbody2D>();
+                Vector2 v = rb != null ? rb.velocity : Vector2.zero;
+                HeroController h = HeroController.instance;
+                Vector2 back;
+                if (v.sqrMagnitude > 1f) back = -v.normalized;   // geldiği yoldan geri
+                else if (owner != null) back = ((Vector2)(owner.transform.position - shot.transform.position)).normalized;
+                else back = h != null ? ((Vector2)(shot.transform.position - h.transform.position)).normalized : Vector2.up;
+                if (back.sqrMagnitude < 0.01f) back = Vector2.up;
+                ReturnedState rs = DisableHeroDamage(shot);
+                foreach (PlayMakerFSM f in shot.GetComponentsInChildren<PlayMakerFSM>()) if (f != null && f.enabled) { f.enabled = false; rs.fsms.Add(f); }
+                float speed = Mathf.Max(v.magnitude, GhostShotSpeed);
+                if (rb != null) rb.velocity = back * speed;
+                shot.transform.Rotate(0f, 0f, 180f);
+                GameManager.instance.StartCoroutine(GhostShotRoutine(shot, owner, back, speed, rs, rb));
+            }
+            catch (System.Exception e) { Log("HATA (hayalet dikeni): " + e.Message); _returned.Remove(shot); }
+        }
+
+        private IEnumerator GhostShotRoutine(GameObject shot, HealthManager owner, Vector2 back, float speed, ReturnedState rs, Rigidbody2D rb)
+        {
+            Vector3 manual = rb == null ? (Vector3)(back * speed) : Vector3.zero;
+            Quaternion rot = shot.transform.rotation;
+            yield return ReturnedHitsBoss(shot, owner, GhostShotDamage, back.x >= 0f ? 1f : -1f, "hayalet dikeni", manual, true, rs);
+            if (shot != null) shot.transform.rotation = rot * Quaternion.Euler(0f, 0f, 180f);   // havuza dönünce eski yönüne
+        }
+
         // ---------- Galien çekici ve Markoth kalkanı ----------
         private const float HammerBounceTime = 0.7f;   // çekicin yukarı sekme süresi
         private const float HammerBounceUp = 22f;      // yukarı fırlama hızı
@@ -7186,6 +7527,8 @@ namespace ParryMod
         {
             if (hm == null) return false;
             if (_bigNormals.Contains(hm)) return false;
+            // False Knight / Failed Champion: canı can eşiğinin altında olsa da (hikâyedeki False Knight 65) boss.
+            if (Canon(hm.gameObject.name).StartsWith("false knight")) { _knownBosses.Add(hm); return true; }
             if (hm.hp > MaxInterruptHp && IsBigNormalEnemy(hm.gameObject)) { _bigNormals.Add(hm); return false; }
             if (hm.hp > MaxInterruptHp) { _knownBosses.Add(hm); return true; }
             return _knownBosses.Contains(hm);
@@ -8389,8 +8732,6 @@ namespace ParryMod
             "marmu|Antic",
             // Uumuu: elektrik saldırıları (peşinden gelen çarpma ve çoklu elektrik)
             "jellyfish|Zapping<Choice", "jellyfish|Pattern Choice",
-            // Vengefly King: üstüne dalış
-            "giant buzzer|Swoop Antic", "big buzzer|Swoop Antic",
             // Crystal Guardian (ve öfkeli hali): ışın, zıplayıp üstüne inme, tavandan ışınlar
             "beam miner|Shoot Antic", "beam miner|Shoot Antic 2", "beam miner|Roar Start",
             // Radiance / Absolute Radiance: her saldırının başı
