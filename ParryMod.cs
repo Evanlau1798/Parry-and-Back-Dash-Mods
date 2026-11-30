@@ -310,8 +310,6 @@ namespace ParryMod
             "sly|BSlash Face", "sly|BSlash Antic", "sly|BSlash Dash", "sly|BSlash S1", "sly|BSlash S2",
             "sly|BSlash S3", "sly|BSlash End",
             "sly|BSlash Antic 2", "sly|BSlash Dash 2", "sly|BSlash S1 2", "sly|BSlash S2 2", "sly|BSlash S3 2",
-            // Sly odaklı yer saldırısı (dash'siz)
-            "sly|GSlash Charged", "sly|GSlash 1", "sly|GSlash 2", "sly|GSlash 3", "sly|GSlash 4",
             // False Knight / Failed Champion: üstüne zıplayıp gürzüyle vurduğu saldırı (gövde ve gürz): çok
             "false knight|JA Check Hero Pos", "false knight|JA Right", "false knight|JA Left", "false knight|JA Antic",
             "false knight|JA Jump", "false knight|JA Rise", "false knight|JA Fall", "false knight|JA Hit", "false knight|JA Slam",
@@ -331,6 +329,7 @@ namespace ParryMod
             "hollow knight boss|Dash",                         // Hollow Knight dash (Pure Vessel'deki gibi)
             "grimm|AD Fire", "grimm|AD Edge",                  // Grimm matkap dalışı (iki versiyon; parry'lenince sersemler)
             "sly|Dashing L", "sly|Dashing R", "sly|D Slash S1", "sly|DSlash S2",
+            "sly|GSlash Charged", "sly|GSlash 1", "sly|GSlash 2", "sly|GSlash 3", "sly|GSlash 4",   // Sly yakından odaklı ağır vuruş: dash'teki gibi (1.0.2.0)
             "oro|Dashing L", "oro|Dashing R", "oro|D Slash", "oro|D Slash Recover",
             "mato|Dashing L", "mato|Dashing R", "mato|D Slash", "mato|D Slash Recover",
             // Sheo pembe (odaklı yer) saldırısı: max savrulma
@@ -366,6 +365,8 @@ namespace ParryMod
             try
             {
                 if (go == null) return false;
+                // Radiance / Absolute Radiance: etrafına gönderdiği kılıçlar ve ışık topları parry'lenir (diğer her şeyi parry'lenmez).
+                if (FindAncestor(go, "radiant orb") != null || RadianceFanNail(go) != null) return true;
                 // Grimmkin'lerin attığı alev topları: sahnede Grimm yoksa parry'lenir (Grimm'in alev topları değişmez).
                 if (NameChainStatic(go.transform).Contains("flameball") && !GrimmBossPresent()) return true;
                 HealthManager hm = go.GetComponentInParent<HealthManager>();
@@ -482,7 +483,8 @@ namespace ParryMod
         // Bu saldırılar parry'lenince yine de azaltılmış hasar alırsın (2 -> 1).
         private static readonly string[] ReducedDamageOnParryNames =
         {
-            "nightmare firebat"   // Nightmare King Grimm alev yarasaları
+            "nightmare firebat",  // Nightmare King Grimm alev yarasaları
+            "radiant orb"         // Radiance / Absolute Radiance ışık topları (1.0.2.0)
         };
 
         private static bool MatchRule(string[] rules, string bossName, string state)
@@ -670,7 +672,7 @@ namespace ParryMod
 
         public ParryMod() : base("Parry") { }
 
-        public override string GetVersion() => "1.0.1.0";
+        public override string GetVersion() => "1.0.2.0";
 
         // ---------- Önceden yüklenen nesneler (başka sahnelerden) ----------
         // Pure Vessel'in 2. diken dalgası için üçüncü sondaki void tendril'ler (Dream_Final_Boss sahnesi).
@@ -1413,6 +1415,7 @@ namespace ParryMod
             GodseekerCharmCheck(self);
             DashStopTick(self);
             MantisDashTick(self);
+            RadianceTick();
             VoidTick();
             KnockLockTurn(self);
             BigLockInput(self);
@@ -1569,6 +1572,8 @@ namespace ParryMod
 
             // Sersemlemiş (donmuş) boss hiç vuramaz.
             if (_lastHitRoot != null && _frozen.Contains(_lastHitRoot)) return;
+            // Geri sektirilip görünmez olarak yerine konan mermi (Hive Knight iğnesi) vuramaz.
+            if (IsHiddenShot(go)) return;
 
             // Az önce parry'lediğimiz saldırı hâlâ değiyorsa tekrar hasar vermesin.
             GameObject ignoreKey = IgnoreKey(go);
@@ -1700,6 +1705,7 @@ namespace ParryMod
                 // Odaklı dash parry'si: kılıç arkanda kalsa bile her zaman bossun koştuğu yöne, yani
                 // bossdan uzağa savrulursun (vuruşun değdiği taraf burada yanıltıcı oluyor).
                 if (parriedIsBoss && MatchRule(ClawKnockbackRules, parriedHm.gameObject.name, bossState)
+                    && !(bossState != null && bossState.StartsWith("GSlash"))
                     && _dashDirRight.TryGetValue(parriedHm.gameObject, out bool dashRight)
                     && _dashDirTime.TryGetValue(parriedHm.gameObject, out float dashT) && Time.time - dashT < 4f)
                 {
@@ -1940,7 +1946,7 @@ namespace ParryMod
                 }
                 // Xero'nun kılıcı (iğnesi): parry'lenince içinden geçmeden Xero'ya geri döner.
                 if (go != null && go.name.StartsWith("Sword ") && UnityEngine.GameObject.Find("Ghost Warrior Xero") != null)
-                    XeroSwordReturn(go);
+                    XeroSwordStraightBack(go);
                 // Collector'ın yukarıdan düşen kavanozları: orta savrulma (baktığın yönün tersine).
                 if (lowerInfo.Contains("spawn jar"))
                     GameManager.instance.StartCoroutine(FarKnockbackRoutine(self, pushRight, KnockDistMedium, SlashKnockbackSpeed));
@@ -1968,6 +1974,17 @@ namespace ParryMod
                 if (lowerInfo.Contains("falling barrel")) BreakBarrel(FindAncestor(go, "falling barrel") ?? go);
                 // Mantis Lord'un dönen bıçağı: geldiği yöne düz geri gider, atan mantis hemen sonraki saldırısına geçer.
                 if (go != null && go.name.StartsWith("Shot Mantis Lord")) MantisShotReturn(go);
+                // Radiance'ın etrafına gönderdiği kılıçlar: parry anında ters yöne döner (bossa hasar vermez), sen orta savrulursun.
+                GameObject radNail = go != null ? RadianceFanNail(go) : null;
+                if (radNail != null)
+                {
+                    if (_returned.Add(radNail)) GameManager.instance.StartCoroutine(StraightBack(radNail, null, 0, "Radiance kılıcı", RadNailMinSpeed, false, false, null));
+                    GameManager.instance.StartCoroutine(FarKnockbackRoutine(self, pushRight, KnockDistMedium, SlashKnockbackSpeed));
+                }
+                // Hive Knight'ın bal topundan çıkan iğneler: parry anında ters yöne döner, Hive Knight'a değerse hasar.
+                GameObject stinger = go != null ? HiveStinger(go) : null;
+                if (stinger != null && _returned.Add(stinger))
+                    GameManager.instance.StartCoroutine(StraightBack(stinger, FindBossNamed("hive knight"), HiveStingerDamage, "Hive Knight iğnesi", HiveStingerMinSpeed, false, true, null));
                 // Markoth'un ve Gorb'un attığı dikenler: geldikleri yoldan geri döner, bossa değerse 30 hasar.
                 GameObject ghostShot = go != null ? GhostShotRoot(go) : null;
                 if (ghostShot != null) GhostShotReturn(ghostShot);
@@ -2041,7 +2058,7 @@ namespace ParryMod
                 // böylece hasar sonrası kısa dokunulmazlık da gelir).
                 if (isTendril) _tendrilGraceUntil = Time.time + TendrilGraceAfterParry;
 
-                if (isTendril || ContainsAny(attackerInfo, ReducedDamageOnParryNames))
+                if (damageAmount > 0 && (isTendril || ContainsAny(attackerInfo, ReducedDamageOnParryNames)))
                 {
                     int reduced = Mathf.Max(1, damageAmount - TendrilParryDamageReduction);
                     orig(self, go, damageSide, reduced, hazardType);
@@ -5189,10 +5206,10 @@ namespace ParryMod
                 HealthManager hm = go != null ? go.GetComponentInParent<HealthManager>() : null;
                 // Gulka'nın topu: ona geri döner ve vurur.
                 GameObject spike = go != null ? FindAncestor(go, "spike ball") : null;
-                if (spike != null) { GameManager.instance.StartCoroutine(GulkaBallReturn(spike, self)); return true; }
+                if (spike != null) { if (_returned.Add(spike)) GameManager.instance.StartCoroutine(GulkaBallReturn(spike, self)); return true; }
                 // Lance Sentry'nin mızrağı: ona geri döner.
                 GameObject jav = go != null ? FindAncestor(go, "sentry javelin") : null;
-                if (jav != null && jav.GetComponent<HealthManager>() == null) { GameManager.instance.StartCoroutine(JavelinReturn(jav, self)); return true; }
+                if (jav != null && jav.GetComponent<HealthManager>() == null) { if (_returned.Add(jav)) GameManager.instance.StartCoroutine(JavelinReturn(jav, self)); return true; }
                 // Crystal Hunter'ın kristali / Husk Miner'ın kazması (yakında atan varsa)
                 if (hm == null && go != null)
                 {
@@ -5499,35 +5516,8 @@ namespace ParryMod
             PlayMakerFSM de = FsmByName(ball, "damages_enemy");
             try { if (de != null && de.FsmVariables.GetFsmInt("damageDealt") != null) dmg = de.FsmVariables.GetFsmInt("damageDealt").Value; } catch { }
             if (dmg <= 0) dmg = 15;
-            if (target == null) { ball.SetActive(false);  yield break; }
-            Rigidbody2D rb = ball.GetComponent<Rigidbody2D>();
-            foreach (PlayMakerFSM f in ball.GetComponentsInChildren<PlayMakerFSM>()) PauseFsm(f, true);
-            foreach (DamageHero dh in ball.GetComponentsInChildren<DamageHero>()) dh.enabled = false;
-            float speed = Mathf.Max(GulkaBallSpeed, rb != null ? rb.velocity.magnitude : 0f);
-            float t0 = Time.time;
-            string why = "süre doldu";
-            while (ball != null && ball.activeInHierarchy && target != null && Time.time - t0 < 3f)
-            {
-                Vector2 p = ball.transform.position, tp = target.transform.position;
-                Vector2 dir = (tp - p);
-                HealthManager first = FirstEnemyTouching(ball, 0.7f);
-                if (first != null && first != target) { HitWith(first, ball, dmg, dir.x, "Gulka topu"); why = first.gameObject.name + "'a çarptı"; break; }
-                if (dir.magnitude < 0.9f)
-                {
-                    try
-                    {
-                        target.Hit(new HitInstance { Source = ball, AttackType = AttackTypes.Generic, DamageDealt = dmg,
-                            Direction = dir.x >= 0 ? 0f : 180f, Multiplier = 1f, MagnitudeMultiplier = 1f, IgnoreInvulnerable = true });
-                    }
-                    catch (System.Exception ex) { Log("HATA (Gulka topu): " + ex.Message); }
-                    why = target.gameObject.name + "'a çarptı (" + dmg + " hasar)";
-                    break;
-                }
-                Vector2 v = dir.normalized * speed;
-                if (rb != null) rb.velocity = v; else ball.transform.position = p + v * Time.deltaTime;
-                yield return null;
-            }
-            if (ball != null) ball.SetActive(false);
+            // 1.0.2.0: Gulka'ya doğru takip etmez, parry anında geldiği yola döner ve düz gider (yolda değdiği düşmana hasar).
+            yield return StraightBack(ball, target, dmg, "Gulka topu", GulkaBallSpeed, false, false, null);
         }
 
 
@@ -5904,45 +5894,17 @@ namespace ParryMod
 
         private IEnumerator ShotReturn(GameObject shot, GameObject target, int damage, string what, bool sameSpeed = false)
         {
-            Rigidbody2D rb = shot.GetComponent<Rigidbody2D>();
-            foreach (DamageHero dh in shot.GetComponentsInChildren<DamageHero>()) dh.enabled = false;
+            if (shot == null || !_returned.Add(shot)) yield break;
             // Kazma Knight'a değdiği an "Impact" (kırılma) adımına geçiyor: uçuş adımına geri alınır, kırılma animasyonu iptal edilir.
             foreach (PlayMakerFSM f in shot.GetComponentsInChildren<PlayMakerFSM>())
-            {
                 if (f != null && f.ActiveStateName == "Impact" && HasState(f, "In Air")) f.SetState("In Air");
-                PauseFsm(f, true);
-            }
             tk2dSpriteAnimator san = shot.GetComponent<tk2dSpriteAnimator>();
             if (san != null && san.CurrentClip != null && san.CurrentClip.name.Contains("Shatter") && san.GetClipByName("Attack Projectile") != null) san.Play("Attack Projectile");
             foreach (Renderer r in shot.GetComponentsInChildren<Renderer>()) r.enabled = true;
-            Vector2 v0 = rb != null ? rb.velocity : Vector2.zero;
-            // Kazma geri dönerken kendi etrafında döner (gelirken olduğu gibi); kristal uçuş yönüne bakar.
-            bool spin = what == "Kazma";
-            float spinRate = rb != null && Mathf.Abs(rb.angularVelocity) > 90f ? Mathf.Abs(rb.angularVelocity) : 720f;
-            if (spin && rb != null) rb.angularVelocity = 0f;
-            float offset = v0.sqrMagnitude > 0.1f ? shot.transform.eulerAngles.z - Mathf.Atan2(v0.y, v0.x) * Mathf.Rad2Deg : 0f;
-            float speed = sameSpeed && v0.magnitude > 1f ? v0.magnitude : Mathf.Max(18f, v0.magnitude);   // tırpan: geldiği hızla
-            HealthManager thm = target.GetComponent<HealthManager>();
-            float t0 = Time.time;
-            while (shot != null && shot.activeInHierarchy && target != null && Time.time - t0 < 3f)
-            {
-                Vector2 p = shot.transform.position, d = (Vector2)target.transform.position - p;
-                HealthManager first = FirstEnemyTouching(shot, 0.7f);
-                if (first != null && first != thm) { HitWith(first, shot, damage, d.x, what); break; }
-                if (d.magnitude < 0.8f)
-                {
-                    if (damage > 0 && thm != null)
-                        try { thm.Hit(new HitInstance { Source = shot, AttackType = AttackTypes.Generic, DamageDealt = damage, Direction = d.x >= 0 ? 0f : 180f, Multiplier = 1f, MagnitudeMultiplier = 1f, IgnoreInvulnerable = true }); }
-                        catch (System.Exception ex) { Log("HATA (" + what + "): " + ex.Message); }
-                    break;
-                }
-                Vector2 v = d.normalized * speed;
-                if (rb != null) rb.velocity = v; else shot.transform.position = p + v * Time.deltaTime;
-                if (spin) shot.transform.Rotate(0f, 0f, -Mathf.Sign(v.x == 0f ? 1f : v.x) * spinRate * Time.deltaTime);
-                else if (v0.sqrMagnitude > 0.1f) shot.transform.rotation = Quaternion.Euler(0f, 0f, Mathf.Atan2(v.y, v.x) * Mathf.Rad2Deg + offset);
-                yield return null;
-            }
-            if (shot != null) shot.SetActive(false);
+            // 1.0.2.0: atana doğru takip etmez, parry anında 180 derece döner ve düz gider (yolda değdiği düşmana hasar).
+            // Kazma geri giderken de kendi etrafında döner (gelirken olduğu gibi).
+            HealthManager thm = target != null ? target.GetComponent<HealthManager>() : null;
+            yield return StraightBack(shot, thm, damage, what, sameSpeed ? 1f : 18f, what == "Kazma", false, null);
         }
 
 
@@ -5964,38 +5926,13 @@ namespace ParryMod
                 float d = Vector2.Distance(hm.transform.position, jav.transform.position);
                 if (d < best) { best = d; target = hm; }
             }
-            Rigidbody2D rb = jav.GetComponent<Rigidbody2D>();
-            foreach (DamageHero dh in jav.GetComponentsInChildren<DamageHero>()) dh.enabled = false;
-            foreach (PlayMakerFSM f in jav.GetComponentsInChildren<PlayMakerFSM>()) PauseFsm(f, true);
-            if (target == null) { jav.SetActive(false);  yield break; }
-            // Çizimin uçuş yönüne göre açısı korunur
-            Vector2 v0 = rb != null ? rb.velocity : Vector2.zero;
-            float offset = v0.sqrMagnitude > 0.1f ? jav.transform.eulerAngles.z - Mathf.Atan2(v0.y, v0.x) * Mathf.Rad2Deg : 0f;
             // Hasar: mızrağın düşmanlara normalde verdiği ("damages_enemy" ayarı varsa), yoksa 15
             int dmg = 15;
             PlayMakerFSM de = FsmByName(jav, "damages_enemy");
             try { if (de != null && de.FsmVariables.GetFsmInt("damageDealt") != null) dmg = de.FsmVariables.GetFsmInt("damageDealt").Value; } catch { }
             if (dmg <= 0) dmg = 15;
-            float t0 = Time.time;
-            string why = "süre doldu";
-            while (jav != null && jav.activeInHierarchy && target != null && Time.time - t0 < 3f)
-            {
-                Vector2 p = jav.transform.position, d = (Vector2)target.transform.position - p;
-                HealthManager first = FirstEnemyTouching(jav, 0.7f);
-                if (first != null && first != target) { HitWith(first, jav, dmg, d.x, "Mızrak"); why = first.gameObject.name + "'a çarptı"; break; }
-                if (d.magnitude < 0.8f)
-                {
-                    try { target.Hit(new HitInstance { Source = jav, AttackType = AttackTypes.Generic, DamageDealt = dmg, Direction = d.x >= 0 ? 0f : 180f, Multiplier = 1f, MagnitudeMultiplier = 1f, IgnoreInvulnerable = true }); }
-                    catch (System.Exception ex) { Log("HATA (mızrak): " + ex.Message); }
-                    why = target.gameObject.name + "'a çarptı (" + dmg + " hasar)";
-                    break;
-                }
-                Vector2 v = d.normalized * JavelinReturnSpeed;
-                if (rb != null) rb.velocity = v; else jav.transform.position = p + v * Time.deltaTime;
-                jav.transform.rotation = Quaternion.Euler(0f, 0f, Mathf.Atan2(v.y, v.x) * Mathf.Rad2Deg + offset);
-                yield return null;
-            }
-            if (jav != null) jav.SetActive(false);
+            // 1.0.2.0: atana doğru takip etmez, parry anında 180 derece döner ve düz gider (yolda değdiği düşmana hasar).
+            yield return StraightBack(jav, target, dmg, "Mızrak", JavelinReturnSpeed, false, false, null);
         }
 
         private const float FlyerPauseTime = 0.45f;   // Vengefly / Gruzzer / Aspid yavrusu: parry'den sonra duraksama
@@ -6708,6 +6645,188 @@ namespace ParryMod
                 }
             }
             catch (System.Exception) {  }
+        }
+
+        // ---------- Geri sektirilen mermiler (1.0.2.0) ----------
+        // Parry anında 180 derece döner: hem gidiş yönü hem kendi yönü (çizimi) ters çevrilir ve düz gider; kimseyi takip etmez.
+        // damage > 0: yolda ilk değdiği düşmana (atan dahil) o kadar hasar verip kaybolur; 0: kimseye hasar vermez.
+        // keepObject: sahnede hep duran / tekrar kullanılan nesneler (Hive Knight'ın bal topundaki iğneler): uçuş bitince
+        //   görünmez olarak eski yerine konur, oyun onu kapatana kadar (en fazla birkaç sn) görünmez ve zararsız kalır.
+        // onEnd != null: uçuş bitince nesne kapatılmaz, durum makineleri açılır ve onEnd çağrılır (Xero'nun kılıcı).
+        private const float RadNailMinSpeed = 20f;
+        private const int HiveStingerDamage = 20;
+        private const float HiveStingerMinSpeed = 15f;
+        private const float StraightBackTime = 3f;
+        private readonly System.Collections.Generic.Dictionary<GameObject, float> _hiddenShots = new System.Collections.Generic.Dictionary<GameObject, float>();
+
+        private bool IsHiddenShot(GameObject go)
+        {
+            if (go == null || _hiddenShots.Count == 0) return false;
+            for (Transform t = go.transform; t != null; t = t.parent)
+                if (_hiddenShots.TryGetValue(t.gameObject, out float until) && Time.time < until) return true;
+            return false;
+        }
+
+        private IEnumerator StraightBack(GameObject shot, HealthManager owner, int damage, string what, float minSpeed, bool spin, bool keepObject, System.Action<GameObject> onEnd)
+        {
+            if (shot == null) yield break;
+            Transform tr = shot.transform;
+            Transform parent0 = tr.parent;
+            Vector3 lp0 = tr.localPosition, ls0 = tr.localScale; Quaternion lr0 = tr.localRotation;
+            Rigidbody2D rb = shot.GetComponent<Rigidbody2D>();
+            // Bize artık vurmasın (sonunda eski haline gelir).
+            var dhs = new System.Collections.Generic.List<DamageHero>();
+            foreach (DamageHero dh in shot.GetComponentsInChildren<DamageHero>()) if (dh != null && dh.enabled) { dh.enabled = false; dhs.Add(dh); }
+            // Geldiği hız: fiziksel hızı varsa o, yoksa bir karelik yer değişiminden.
+            Vector2 p0 = tr.position;
+            Vector2 v0 = rb != null ? rb.velocity : Vector2.zero;
+            if (v0.sqrMagnitude < 1f)
+            {
+                yield return null;
+                if (shot == null) yield break;
+                v0 = ((Vector2)tr.position - p0) / Mathf.Max(Time.deltaTime, 0.0001f);
+                if (rb != null && rb.velocity.sqrMagnitude > v0.sqrMagnitude) v0 = rb.velocity;
+            }
+            // Kendi hareketi durur (durum makineleri), hareketi biz yaparız. Sonunda eski haline gelir.
+            var fsms = new System.Collections.Generic.List<System.Collections.Generic.KeyValuePair<PlayMakerFSM, bool>>();
+            foreach (PlayMakerFSM f in shot.GetComponentsInChildren<PlayMakerFSM>())
+                if (f != null && f.enabled) { fsms.Add(new System.Collections.Generic.KeyValuePair<PlayMakerFSM, bool>(f, f.Fsm.RestartOnEnable)); f.Fsm.RestartOnEnable = false; f.enabled = false; }
+            Vector2 dir;
+            if (v0.sqrMagnitude >= 1f) dir = -v0.normalized;   // geldiği yola geri
+            else
+            {
+                // Henüz hareket etmiyorsa: Knight'tan uzağa.
+                HeroController hc = HeroController.instance;
+                dir = hc != null ? ((Vector2)tr.position - (Vector2)hc.transform.position).normalized : Vector2.up;
+                if (dir.sqrMagnitude < 0.01f) dir = Vector2.up;
+            }
+            float speed = Mathf.Max(v0.magnitude, minSpeed);
+            Vector2 v = dir * speed;
+            float spinRate = rb != null && Mathf.Abs(rb.angularVelocity) > 90f ? Mathf.Abs(rb.angularVelocity) : 720f;
+            if (spin) { if (rb != null) rb.angularVelocity = 0f; }
+            else tr.Rotate(0f, 0f, 180f);   // kendi yönü de ters
+            bool kin = rb != null && rb.isKinematic;
+            if (rb != null) { rb.isKinematic = true; rb.velocity = v; }
+            Camera cam = GameCameras.instance != null ? GameCameras.instance.mainCamera : Camera.main;
+            float t0 = Time.time;
+            while (shot != null && shot.activeInHierarchy && Time.time - t0 < StraightBackTime)
+            {
+                if (rb != null) rb.velocity = v;
+                tr.position = (Vector2)tr.position + v * Time.deltaTime;
+                if (spin) tr.Rotate(0f, 0f, -Mathf.Sign(v.x == 0f ? 1f : v.x) * spinRate * Time.deltaTime);
+                if (damage > 0)
+                {
+                    HealthManager first = FirstEnemyTouching(shot, 0.7f);
+                    if (first == null && owner != null && owner.hp > 0 && owner.isActiveAndEnabled)
+                    {
+                        // Atanın gövdesine değdi mi (büyük bossların gövdesi mermiden geniş).
+                        foreach (Collider2D bc in owner.GetComponents<Collider2D>())
+                            if (bc != null && bc.enabled && bc.OverlapPoint(tr.position)) { first = owner; break; }
+                    }
+                    if (first != null) { HitWith(first, shot, damage, v.x, what); break; }
+                }
+                if (Time.time - t0 > 0.12f && Physics2D.OverlapCircle(tr.position, 0.15f, 1 << 8) != null) break;   // duvar / zemin
+                if (cam != null)
+                {
+                    Vector3 vp = cam.WorldToViewportPoint(tr.position);
+                    if (vp.x < -0.2f || vp.x > 1.2f || vp.y < -0.2f || vp.y > 1.2f) break;   // ekrandan çıktı
+                }
+                yield return null;
+            }
+            if (shot == null) { yield break; }
+            if (rb != null) { rb.velocity = Vector2.zero; rb.isKinematic = kin; }
+            if (onEnd != null)
+            {
+                foreach (var kv in fsms) if (kv.Key != null) { kv.Key.enabled = true; kv.Key.Fsm.RestartOnEnable = kv.Value; }
+                foreach (DamageHero dh in dhs) if (dh != null) dh.enabled = true;
+                _returned.Remove(shot);
+                try { onEnd(shot); } catch (System.Exception e) { Log("HATA (" + what + "): " + e.Message); }
+                yield break;
+            }
+            if (keepObject)
+            {
+                // Görünmez olarak eski yerine; oyun kapatana ya da yeniden kullanana kadar zararsız.
+                var rends = new System.Collections.Generic.List<Renderer>();
+                foreach (Renderer r in shot.GetComponentsInChildren<Renderer>()) if (r != null && r.enabled) { r.enabled = false; rends.Add(r); }
+                if (tr.parent == parent0) { tr.localPosition = lp0; tr.localRotation = lr0; tr.localScale = ls0; }
+                foreach (var kv in fsms) if (kv.Key != null) { kv.Key.enabled = true; kv.Key.Fsm.RestartOnEnable = kv.Value; }
+                foreach (DamageHero dh in dhs) if (dh != null) dh.enabled = true;
+                _hiddenShots[shot] = Time.time + 4f;
+                float tEnd = Time.time + 4f;
+                while (shot != null && shot.activeInHierarchy && Time.time < tEnd) yield return null;
+                foreach (Renderer r in rends) if (r != null) r.enabled = true;
+                if (shot != null) { _hiddenShots.Remove(shot); _returned.Remove(shot); }
+                yield break;
+            }
+            // Kaybolur (havuza döner). Bir sonraki kullanımda normal çalışsın diye her şey eski haline getirilir.
+            shot.SetActive(false);
+            if (tr.parent == parent0) { tr.localRotation = lr0; tr.localScale = ls0; }
+            foreach (var kv in fsms) if (kv.Key != null) { kv.Key.Fsm.RestartOnEnable = kv.Value; kv.Key.enabled = true; }
+            foreach (DamageHero dh in dhs) if (dh != null) dh.enabled = true;
+            _returned.Remove(shot);
+        }
+
+        // Radiance'ın etrafına (360 derece) gönderdiği kılıçlardan biri mi? (Duvar gibi gelen kılıç dizileri "Radiant Nail Comb" değil.)
+        // Bu saldırıdaki kılıçlar tek tek "Radiant Nail(Clone)"; saldırı sırasında ya da bitişinden sonraki birkaç saniye içinde.
+        private static float _radFanUntil;
+        private static GameObject RadianceFanNail(GameObject go)
+        {
+            if (go == null || Time.time > _radFanUntil) return null;
+            GameObject nail = null;
+            for (Transform t = go.transform; t != null; t = t.parent)
+            {
+                string n = t.name;
+                if (n.StartsWith("Radiant Nail Comb")) return null;
+                if (nail == null && n.StartsWith("Radiant Nail")) nail = t.gameObject;
+            }
+            return nail;
+        }
+
+        // Radiance'ın saldırı seçimini izler: "Nail Fan" (etrafa kılıç gönderme) sırasında kılıçlar parry'lenebilir.
+        private PlayMakerFSM _radChoices;
+        private float _radRefreshAt;
+        private void RadianceTick()
+        {
+            if (Time.time >= _radRefreshAt)
+            {
+                _radRefreshAt = Time.time + 1f;
+                if (_radChoices == null || !_radChoices.gameObject.activeInHierarchy)
+                {
+                    _radChoices = null;
+                    foreach (HealthManager hm in UnityEngine.Object.FindObjectsOfType<HealthManager>())
+                    {
+                        if (hm == null || !Canon(hm.gameObject.name).Contains("radiance")) continue;
+                        PlayMakerFSM f = FsmByName(hm.gameObject, "Attack Choices");
+                        if (f != null) { _radChoices = f; break; }
+                    }
+                }
+            }
+            if (_radChoices != null && _radChoices.ActiveStateName != null && _radChoices.ActiveStateName.StartsWith("Nail Fan"))
+                _radFanUntil = Time.time + 3f;   // kılıçlar saldırı bittikten sonra da bir süre uçuyor
+        }
+
+        // Hive Knight'ın bal topundan çıkan iğne ("Stinger (n) <- Stingers <- Hive Knight Glob").
+        private static GameObject HiveStinger(GameObject go)
+        {
+            if (go == null || FindAncestor(go, "hive knight glob") == null) return null;
+            for (Transform t = go.transform; t != null; t = t.parent)
+                if (t.name.StartsWith("Stinger") && t.name != "Stingers") return t.gameObject;
+            return null;
+        }
+
+        private static HealthManager FindBossNamed(string part)
+        {
+            foreach (HealthManager hm in UnityEngine.Object.FindObjectsOfType<HealthManager>())
+                if (hm != null && hm.hp > 0 && Canon(hm.gameObject.name).Contains(part)) return hm;
+            return null;
+        }
+
+        // Xero'nun kılıcı: parry anında 180 derece döner ve düz gider; bitince oyunun kendi dönüşüyle Xero'ya geri gider
+        // (Xero kılıçları olmadan saldıramadığı için kılıç ona dönmeli).
+        private void XeroSwordStraightBack(GameObject sword)
+        {
+            if (sword == null || !_returned.Add(sword)) return;
+            GameManager.instance.StartCoroutine(StraightBack(sword, null, 0, "Xero kılıcı", 20f, false, false, s => XeroSwordReturn(s)));
         }
 
         // ---------- Vengefly King (1.0.1.0) ----------
@@ -7754,6 +7873,7 @@ namespace ParryMod
         private static readonly string[] FreezeStunRules =
         {
             "sly|Dashing L", "sly|Dashing R", "sly|D Slash S1", "sly|DSlash S2",
+            "sly|GSlash Charged", "sly|GSlash 1", "sly|GSlash 2", "sly|GSlash 3", "sly|GSlash 4",   // Sly yakından odaklı ağır vuruş: dash'teki gibi (1.0.2.0)
             "oro|Dashing L", "oro|Dashing R", "oro|D Slash", "oro|D Slash Recover",
             "mato|Dashing L", "mato|Dashing R", "mato|D Slash", "mato|D Slash Recover"
         };
@@ -8508,7 +8628,7 @@ namespace ParryMod
             "radiance|Nail Top Sweep", "radiance|Nail L Sweep", "radiance|Nail R Sweep",
             "radiance|Nail Top Sweep 2", "radiance|Nail L Sweep 2", "radiance|Nail R Sweep 2",
             "radiance|Eye Beam Wait", "radiance|Beam Sweep L", "radiance|Beam Sweep R",
-            "radiance|Beam Sweep L 2", "radiance|Beam Sweep R 2", "radiance|Nail Fan Wait", "radiance|Orb Wait",
+            "radiance|Beam Sweep L 2", "radiance|Beam Sweep R 2",   // (etrafa kılıç gönderme ve ışık topları 1.0.2.0'dan beri parry'lenir: uyarı yok)
             // Normal düşmanlar: Husk Guard zıplayıp yere vurma (dalga), Fool Eater ısırma, Volatile Mosskin patlama, Violent Husk koşu
             "zombie guard|Stomp Antic", "plant trap|Ready", "mossman_shaker|Attack Antic", "bursting zombie|Antic",
             // Grey Prince Zote: zıplama (her zıplayış, inince dalga), yukarıdan düşme (zeminden geçip üstten iniş,
